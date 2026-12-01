@@ -8,6 +8,22 @@
         "category": "Metadata",
         "versions": [
             {
+                "version": "1.7.5.0",
+                "changelog": "## v1.7.5.0\n### New\n- New optional \"API key\" setting under LRCLIB server. A key from lrclib.net/developers raises the rate limit, so \"Requests per minute\" can go up to 300. -> #65\n- The key is only sent to lrclib.net. If LRCLIB rejects it, the plugin logs a warning and keeps going without it.",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/Felitendo/jellyfin-plugin-lyrics/releases/download/v1.7.5/lyrics_1.7.5.0_jf12.zip",
+                "checksum": "d00fd9b171d89f0fe6af5b32c706800e",
+                "timestamp": "2026-12-01T08:12:42Z"
+            },
+            {
+                "version": "1.7.5.0",
+                "changelog": "## v1.7.5.0\n### New\n- New optional \"API key\" setting under LRCLIB server. A key from lrclib.net/developers raises the rate limit, so \"Requests per minute\" can go up to 300. -> #65\n- The key is only sent to lrclib.net. If LRCLIB rejects it, the plugin logs a warning and keeps going without it.",
+                "targetAbi": "10.11.0.0",
+                "sourceUrl": "https://github.com/Felitendo/jellyfin-plugin-lyrics/releases/download/v1.7.5/lyrics_1.7.5.0_jf10.11.zip",
+                "checksum": "217c2dcf1ca31c71f10ad0f0d91525ef",
+                "timestamp": "2026-12-01T08:12:42Z"
+            },
+            {
                 "version": "1.7.4.0",
                 "changelog": "## v1.7.4.0\n### Fixes\n- Rate limit warnings in the log now show the real wait until the next request. Before, they only showed LRCLIB's Retry-After. -> #64",
                 "targetAbi": "12.0.0.0",
