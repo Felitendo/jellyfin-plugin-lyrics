@@ -126,6 +126,27 @@
                 margin-bottom: 0;
             }
 
+            /* A text field with a button on its right. */
+            .lyricsConfigurationPage .lyrics-input-row {
+                display: flex;
+                gap: 0.6em;
+            }
+
+            .lyricsConfigurationPage .lyrics-input-row .emby-input {
+                flex: 1;
+                min-width: 0;
+            }
+
+            /* emby-input adds an empty label of its own in front of the field. */
+            .lyricsConfigurationPage .lyrics-input-row > label:empty {
+                display: none;
+            }
+
+            .lyricsConfigurationPage .lyrics-input-row .emby-button {
+                flex: none;
+                margin: 0;
+            }
+
             .lyricsConfigurationPage .lyrics-save {
                 margin-top: 0.5em;
             }
@@ -305,7 +326,7 @@
                             </div>
                             <div>
                                 <h2>LRCLIB server</h2>
-                                <p>Request rate and self-hosted instances.</p>
+                                <p>API key, request rate and self-hosted instances.</p>
                             </div>
                         </div>
 
@@ -323,10 +344,18 @@
                                 <div class="fieldDescription checkboxFieldDescription">No delay between requests to your own server. lrclib.net always stays rate limited.</div>
                             </div>
                         </div>
+                        <div class="inputContainer" id="apiKeySettings">
+                            <label class="inputLabel inputLabelUnfocused" for="lrclibApiKey">API key</label>
+                            <div class="lyrics-input-row">
+                                <input is="emby-input" type="password" id="lrclibApiKey" autocomplete="new-password" spellcheck="false" />
+                                <a is="emby-linkbutton" class="raised" href="https://lrclib.net/developers" target="_blank" rel="noopener noreferrer"><span>Get key</span></a>
+                            </div>
+                            <div class="fieldDescription">Optional. Key of a server-side app. Raises the rate limit.</div>
+                        </div>
                         <div class="inputContainer" id="requestsPerMinuteSettings">
                             <label class="inputLabel inputLabelUnfocused" for="requestsPerMinute">Requests per minute</label>
                             <input is="emby-input" type="number" id="requestsPerMinute" min="1" step="1" />
-                            <div class="fieldDescription">lrclib.net allows up to 90. Default: 60.</div>
+                            <div class="fieldDescription">Up to 90 for lrclib.net, or 300 with an API key. Default: 60.</div>
                         </div>
                     </div>
 
@@ -347,6 +376,7 @@
 
                 ApiClient.getPluginConfiguration(LyricsPluginConfiguration.uniquePluginId).then(function (config) {
                     document.querySelector('#lrclibBaseUrl').value = config.LrclibBaseUrl || '';
+                    document.querySelector('#lrclibApiKey').value = config.LrclibApiKey || '';
                     document.querySelector('#disableRateLimit').checked = config.DisableRateLimit === true;
                     document.querySelector('#requestsPerMinute').value = Math.max(parseInt(config.RequestsPerMinute, 10) || 60, 1);
                     document.querySelector('#useStrictSearch').checked = config.UseStrictSearch;
@@ -389,12 +419,14 @@
                 ApiClient.getPluginConfiguration(LyricsPluginConfiguration.uniquePluginId).then(function (config) {
 
                     config.LrclibBaseUrl = (document.querySelector('#lrclibBaseUrl').value || '').trim();
+                    config.LrclibApiKey = (document.querySelector('#lrclibApiKey').value || '').replace(/\s+/g, '');
                     config.DisableRateLimit = document.querySelector('#disableRateLimit').checked;
                     var requestsPerMinuteValue = parseInt(document.querySelector('#requestsPerMinute').value || '60', 10);
                     requestsPerMinuteValue = Number.isFinite(requestsPerMinuteValue) && requestsPerMinuteValue >= 1 ? requestsPerMinuteValue : 60;
-                    // Mirrors LrclibRateLimiter.RequestInterval: lrclib.net is capped at 90 per minute.
+                    // Mirrors LrclibRateLimiter.RequestInterval: lrclib.net is capped at 90 per minute, or 300 with an API key.
+                    var officialMaxRequestsPerMinute = config.LrclibApiKey && LyricsPluginConfiguration.sendsApiKey(config.LrclibBaseUrl) ? 300 : 90;
                     config.RequestsPerMinute = LyricsPluginConfiguration.isOfficialServer(config.LrclibBaseUrl)
-                        ? Math.min(requestsPerMinuteValue, 90)
+                        ? Math.min(requestsPerMinuteValue, officialMaxRequestsPerMinute)
                         : requestsPerMinuteValue;
                     config.UseStrictSearch = document.querySelector('#useStrictSearch').checked;
                     config.ExcludeArtistName = document.querySelector('#excludeArtistName').checked;
@@ -442,6 +474,22 @@
                 return host === 'lrclib.net' || host.endsWith('.lrclib.net');
             },
 
+            // Mirrors LrclibRateLimiter.IsApiKeyOrigin: the key only goes to https://lrclib.net.
+            sendsApiKey: function (value) {
+                var url;
+                try {
+                    url = new URL((value || '').trim());
+                } catch (e) {
+                    return true;
+                }
+
+                if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+                    return true;
+                }
+
+                return url.protocol === 'https:' && url.port === '' && url.hostname.toLowerCase() === 'lrclib.net';
+            },
+
             setVisible: function (id, visible) {
                 document.getElementById(id).classList.toggle('hide', !visible);
             },
@@ -452,8 +500,10 @@
                 page.setVisible('durationFilterSettings', document.getElementById('enableDurationFilter').checked);
                 page.setVisible('adaptiveRetrySettings', document.getElementById('enableAdaptiveRetryBackoff').checked);
                 page.setVisible('runCapSettings', document.getElementById('enableRunCap').checked);
-                var selfHosted = !page.isOfficialServer(document.getElementById('lrclibBaseUrl').value);
+                var baseUrl = document.getElementById('lrclibBaseUrl').value;
+                var selfHosted = !page.isOfficialServer(baseUrl);
                 page.setVisible('rateLimitSettings', selfHosted);
+                page.setVisible('apiKeySettings', page.sendsApiKey(baseUrl));
                 page.setVisible('requestsPerMinuteSettings', !selfHosted || !document.getElementById('disableRateLimit').checked);
             }
         };

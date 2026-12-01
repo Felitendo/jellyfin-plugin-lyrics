@@ -87,6 +87,7 @@ All settings are on one page under **Dashboard -> Plugins -> My Plugins -> Lyric
 
 - **`LRCLIB returned 429` in the log?**  
   -> Lower `Requests per minute`. The plugin waits and retries on its own.
+  -> Or register a server-side app at [lrclib.net/developers](https://lrclib.net/developers) and enter its key as `API key`.
 
 - **Jellyfin shows plain lyrics although synced ones were downloaded?**  
   -> Turn on `Remove plain lyrics that hide synced lyrics` (default), or delete the plain `.txt` next to the song.

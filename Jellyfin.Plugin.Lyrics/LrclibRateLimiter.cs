@@ -16,7 +16,8 @@ namespace Jellyfin.Plugin.Lyrics;
 /// Process-wide rate-limit gate for lrclib.net requests. Spaces outbound calls to the configured
 /// requests per minute and honors <see cref="HttpStatusCode.TooManyRequests"/> and
 /// <see cref="HttpStatusCode.ServiceUnavailable"/> together with the Retry-After header so a
-/// transient spike doesn't get logged as a generic per-track error.
+/// transient spike doesn't get logged as a generic per-track error. Also attaches the optional
+/// server-side API key to requests for lrclib.net.
 /// </summary>
 internal static class LrclibRateLimiter
 {
@@ -31,9 +32,17 @@ internal static class LrclibRateLimiter
     /// </summary>
     public const int OfficialMaxRequestsPerMinute = 90;
 
+    /// <summary>
+    /// Cap for lrclib.net while an API key is in use. A registered server-side app has no per-IP
+    /// limit, only a much larger app-wide one, so this follows lrclib.net's batch guidance of at
+    /// least 200 ms between requests instead.
+    /// </summary>
+    public const int ApiKeyMaxRequestsPerMinute = 300;
+
     private const int MaxThrottleRetries = 1;
     private const string OfficialHost = "lrclib.net";
     private const string OfficialHostSuffix = "." + OfficialHost;
+    private const string ApiKeyHeader = "Lrclib-Api-Key";
 
     // lrclib.net asks clients to add a random jitter of up to 30% on top of Retry-After.
     private const double MaxRetryAfterJitter = 0.3;
@@ -46,6 +55,16 @@ internal static class LrclibRateLimiter
     private static readonly TimeSpan ScopeReadTimeout = TimeSpan.FromSeconds(5);
 
     private static readonly SemaphoreSlim _gate = new(1, 1);
+
+    // Jellyfin's shared client follows redirects, and a redirect keeps custom headers, so it would
+    // hand the API key to wherever lrclib.net points. Requests that carry the key use this client,
+    // which returns the redirect instead of following it.
+    private static readonly HttpClient _apiKeyClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+    });
 
     private static readonly ProductInfoHeaderValue _uaProduct =
         new("jellyfin-plugin-lyrics", ResolveVersion());
@@ -60,6 +79,10 @@ internal static class LrclibRateLimiter
 
     private static long _throttledResponseCount;
     private static int _consecutiveThrottledResponses;
+
+    // The key lrclib.net last answered with 401. Requests go out without it until the configured
+    // key changes, so a revoked key costs one log line instead of every lyrics lookup.
+    private static string? _rejectedApiKey;
 
     /// <summary>
     /// Gets the number of requests that were still throttled after their retry. Jellyfin's lyric
@@ -91,7 +114,10 @@ internal static class LrclibRateLimiter
 
             if (IsOfficialServer(configuration?.LrclibBaseUrl))
             {
-                requestsPerMinute = Math.Min(requestsPerMinute, OfficialMaxRequestsPerMinute);
+                var maxRequestsPerMinute = GetUsableApiKey() is not null && IsApiKeyOrigin(configuration?.LrclibBaseUrl)
+                    ? ApiKeyMaxRequestsPerMinute
+                    : OfficialMaxRequestsPerMinute;
+                requestsPerMinute = Math.Min(requestsPerMinute, maxRequestsPerMinute);
             }
 
             return TimeSpan.FromMinutes(1) / requestsPerMinute;
@@ -117,7 +143,8 @@ internal static class LrclibRateLimiter
     /// <summary>
     /// Sends a request to lrclib.net, waiting if necessary to respect the inter-request gap and
     /// any prior Retry-After backoff. On a 429 or 503 response, parses Retry-After, adds jitter,
-    /// bumps the watermark, and retries once before returning to the caller.
+    /// bumps the watermark, and retries once before returning to the caller. On a 401 for the API
+    /// key, retries without it.
     /// </summary>
     /// <param name="client">HTTP client to send the request on.</param>
     /// <param name="requestFactory">Factory that builds a fresh <see cref="HttpRequestMessage"/> per attempt; needed because messages can't be re-sent.</param>
@@ -146,9 +173,20 @@ internal static class LrclibRateLimiter
 
             var request = requestFactory();
             ApplyUserAgent(request);
-            var response = await client
+            var apiKey = ApplyApiKey(request, logger);
+            var response = await (apiKey is null ? client : _apiKeyClient)
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
+
+            // lrclib.net only answers 401 for a bad app id or key, and only the key is ever sent.
+            // The retry goes out without it and doesn't count against the throttle retries.
+            if (apiKey is not null && response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                response.Dispose();
+                RejectApiKey(apiKey, logger);
+                attempt--;
+                continue;
+            }
 
             if (!IsThrottleResponse(response.StatusCode))
             {
@@ -273,6 +311,66 @@ internal static class LrclibRateLimiter
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.Add(_uaProduct);
         request.Headers.UserAgent.Add(_uaComment);
+    }
+
+    /// <summary>
+    /// Adds the configured API key to a request for lrclib.net. The check runs on the request's
+    /// own URI, so the key can't reach a self-hosted instance or any other host.
+    /// </summary>
+    /// <returns>The key that was sent, or null if none was.</returns>
+    private static string? ApplyApiKey(HttpRequestMessage request, ILogger logger)
+    {
+        var apiKey = GetUsableApiKey();
+        if (apiKey is null || !IsApiKeyOrigin(request.RequestUri))
+        {
+            return null;
+        }
+
+        // A header value can't hold spaces or control characters, so such a key never works.
+        if (apiKey.AsSpan().ContainsAnyExceptInRange('!', '~'))
+        {
+            RejectApiKey(apiKey, logger);
+            return null;
+        }
+
+        request.Headers.TryAddWithoutValidation(ApiKeyHeader, apiKey);
+        return apiKey;
+    }
+
+    private static string? GetUsableApiKey()
+    {
+        var apiKey = LyricsPlugin.Instance?.Configuration.LrclibApiKey?.Trim();
+
+        return string.IsNullOrEmpty(apiKey) || apiKey == Volatile.Read(ref _rejectedApiKey)
+            ? null
+            : apiKey;
+    }
+
+    // Never log the key itself.
+    private static void RejectApiKey(string apiKey, ILogger logger)
+    {
+        if (Interlocked.Exchange(ref _rejectedApiKey, apiKey) != apiKey)
+        {
+            logger.LogWarning("The LRCLIB API key is invalid or revoked. Continuing without it; check the key in the plugin settings.");
+        }
+    }
+
+    private static bool IsApiKeyOrigin(Uri? uri)
+        => uri is { IsAbsoluteUri: true }
+            && uri.Scheme == Uri.UriSchemeHttps
+            && uri.IsDefaultPort
+            && uri.Host.Equals(OfficialHost, StringComparison.OrdinalIgnoreCase);
+
+    // Same fallback as IsOfficialServer: a value the provider can't use means https://lrclib.net.
+    private static bool IsApiKeyOrigin(string? baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl?.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return true;
+        }
+
+        return IsApiKeyOrigin(uri);
     }
 
     private static string ResolveVersion()

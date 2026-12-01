@@ -77,6 +77,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string LrclibBaseUrl { get; set; } = "https://lrclib.net";
 
     /// <summary>
+    /// Gets or sets the optional server-side LRCLIB API key, sent as the Lrclib-Api-Key header.
+    /// Only ever sent to https://lrclib.net, never to a self-hosted instance or any other host.
+    /// </summary>
+    public string LrclibApiKey { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets a value indicating whether the minimum gap between LRCLIB requests is removed.
     /// Only honored when <see cref="LrclibBaseUrl"/> points at a self-hosted instance; requests to
     /// the public lrclib.net stay rate limited regardless of this setting.
@@ -85,7 +91,8 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>
     /// Gets or sets the maximum number of LRCLIB requests per minute. Requests to the public
-    /// lrclib.net are capped at its documented per-IP limit regardless of this setting.
+    /// lrclib.net are capped at its documented per-IP limit regardless of this setting, or at a
+    /// higher cap while <see cref="LrclibApiKey"/> is set and accepted.
     /// </summary>
     public int RequestsPerMinute { get; set; } = LrclibRateLimiter.DefaultRequestsPerMinute;
 
