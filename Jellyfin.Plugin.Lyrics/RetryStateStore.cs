@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -34,7 +33,11 @@ public class RetryStateStore
     {
         _logger = logger;
 
-        var stateDir = Path.Combine(ResolveBasePath(applicationPaths), "plugins", "lyrics");
+        ArgumentNullException.ThrowIfNull(applicationPaths);
+
+        // Not under the plugins folder: Jellyfin treats a "lyrics" folder there as an old copy of this plugin and
+        // deletes it on every start, which wiped the retry state and cursor.
+        var stateDir = Path.Combine(applicationPaths.PluginConfigurationsPath, "Jellyfin.Plugin.Lyrics");
         Directory.CreateDirectory(stateDir);
         _stateFilePath = Path.Combine(stateDir, "retry-state.json");
     }
@@ -98,43 +101,5 @@ public class RetryStateStore
         {
             _logger.LogWarning(ex, "Failed to save lyrics retry state to {Path}.", _stateFilePath);
         }
-    }
-
-    private static string ResolveBasePath(IApplicationPaths applicationPaths)
-    {
-        var candidateProperties = new[]
-        {
-            "ProgramDataPath",
-            "DataPath",
-            "CachePath"
-        };
-
-        var pathsType = applicationPaths.GetType();
-        foreach (var propertyName in candidateProperties)
-        {
-            if (TryGetPathValue(pathsType, applicationPaths, propertyName) is string runtimePath)
-            {
-                return runtimePath;
-            }
-
-            if (TryGetPathValue(typeof(IApplicationPaths), applicationPaths, propertyName) is string interfacePath)
-            {
-                return interfacePath;
-            }
-        }
-
-        throw new InvalidOperationException("Unable to resolve application data path for retry-state persistence.");
-    }
-
-    private static string? TryGetPathValue(Type sourceType, object instance, string propertyName)
-    {
-        var property = sourceType.GetProperty(propertyName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (property?.GetValue(instance) is string value
-            && !string.IsNullOrWhiteSpace(value))
-        {
-            return value;
-        }
-
-        return null;
     }
 }
