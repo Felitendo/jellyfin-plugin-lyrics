@@ -112,6 +112,9 @@ public class LyricDownloadTask : IScheduledTask
             ? DefaultBackoffScheduleDays
             : configuration.BackoffScheduleDays;
 
+        // The result line for each song is Debug unless "Log every song" is on, which saves editing Jellyfin's log levels.
+        var trackLogLevel = configuration.LogEveryTrack ? LogLevel.Information : LogLevel.Debug;
+
         var query = new InternalItemsQuery
         {
             Recursive = true,
@@ -216,6 +219,15 @@ public class LyricDownloadTask : IScheduledTask
                     && retryEntry.NextRetryUtc > trackNowUtc)
                 {
                     backoffSkippedCount++;
+                    if (retryEntry.LastOutcome == LyricsRetryOutcome.Error)
+                    {
+                        _logger.Log(trackLogLevel, "Skipped {Path} until {NextRetryUtc:yyyy-MM-dd HH:mm} UTC because the last try failed", audioItem.Path, retryEntry.NextRetryUtc);
+                    }
+                    else
+                    {
+                        _logger.Log(trackLogLevel, "Skipped {Path} until {NextRetryUtc:yyyy-MM-dd HH:mm} UTC because no lyrics were found last time", audioItem.Path, retryEntry.NextRetryUtc);
+                    }
+
                     continue;
                 }
 
@@ -238,10 +250,17 @@ public class LyricDownloadTask : IScheduledTask
                         var lyricResults = await _lyricManager.SearchLyricsAsync(audioItem, true, cancellationToken).ConfigureAwait(false);
                         if (lyricResults.Count != 0)
                         {
-                            _logger.LogDebug("Saving lyrics for {Path}", audioItem.Path);
                             await _lyricManager.DownloadLyricsAsync(audioItem, lyricResults[0].Id, cancellationToken).ConfigureAwait(false);
                             missingDownloadedCount++;
                             stateMutations += ClearRetryState(retryState, itemKey);
+                            if (lyricResults[0].Lyrics?.Metadata?.IsSynced == true)
+                            {
+                                _logger.Log(trackLogLevel, "Downloaded synced lyrics for {Path}", audioItem.Path);
+                            }
+                            else
+                            {
+                                _logger.Log(trackLogLevel, "Downloaded plain lyrics for {Path}", audioItem.Path);
+                            }
                         }
                         else if (LrclibRateLimiter.ThrottledResponseCount == throttledBefore)
                         {
@@ -250,17 +269,25 @@ public class LyricDownloadTask : IScheduledTask
                             {
                                 stateMutations += UpdateNoResultEntry(retryState, itemKey, trackSignature, trackNowUtc, backoffScheduleDays);
                             }
+
+                            _logger.Log(trackLogLevel, "No lyrics found for {Path}", audioItem.Path);
+                        }
+                        else
+                        {
+                            _logger.Log(trackLogLevel, "No answer from LRCLIB for {Path} because of rate limiting, trying again next run", audioItem.Path);
                         }
                     }
                     else if (existingLyrics is null && lyricInFileFound)
                     {
                         dbDesyncSkippedCount++;
                         stateMutations += ClearRetryState(retryState, itemKey);
+                        _logger.Log(trackLogLevel, "Skipped {Path} because {LyricPath} is on disk but not picked up by a library scan yet", audioItem.Path, lyricFilesOnDisk[0]);
                     }
                     else if (HasSyncedLyrics(existingLyrics!))
                     {
                         alreadySyncedSkippedCount++;
                         stateMutations += ClearRetryState(retryState, itemKey);
+                        _logger.Log(trackLogLevel, "Skipped {Path} because it already has synced lyrics", audioItem.Path);
                     }
                     else
                     {
@@ -272,6 +299,7 @@ public class LyricDownloadTask : IScheduledTask
                             // after a download). Nothing to upgrade; re-downloading would loop until the next library scan.
                             dbDesyncSkippedCount++;
                             stateMutations += ClearRetryState(retryState, itemKey);
+                            _logger.Log(trackLogLevel, "Skipped {Path} because {LyricPath} is on disk but not picked up by a library scan yet", audioItem.Path, lyricFilesOnDisk[0]);
                         }
                         else if (syncedFileIndex < 0)
                         {
@@ -280,10 +308,10 @@ public class LyricDownloadTask : IScheduledTask
                             var syncedCandidate = SelectBestSyncedCandidate(lyricResults);
                             if (syncedCandidate is not null)
                             {
-                                _logger.LogDebug("Upgrading to synced lyrics for {Path}", audioItem.Path);
                                 await _lyricManager.DownloadLyricsAsync(audioItem, syncedCandidate.Id, cancellationToken).ConfigureAwait(false);
                                 upgradedToSyncedCount++;
                                 stateMutations += ClearRetryState(retryState, itemKey);
+                                _logger.Log(trackLogLevel, "Upgraded {Path} to synced lyrics", audioItem.Path);
 
                                 // The synced file lands in the metadata folder when "Save lyrics into media folders" is
                                 // off, where a plain file next to the song still outranks it.
@@ -297,6 +325,12 @@ public class LyricDownloadTask : IScheduledTask
                                 {
                                     stateMutations += UpdateNoResultEntry(retryState, itemKey, trackSignature, trackNowUtc, backoffScheduleDays);
                                 }
+
+                                _logger.Log(trackLogLevel, "No synced lyrics found for {Path}, keeping the plain lyrics", audioItem.Path);
+                            }
+                            else
+                            {
+                                _logger.Log(trackLogLevel, "No answer from LRCLIB for {Path} because of rate limiting, trying again next run", audioItem.Path);
                             }
                         }
                         else
@@ -396,7 +430,7 @@ public class LyricDownloadTask : IScheduledTask
         if (syncedHiddenCount > 0 && !configuration.RemovePlainLyricsHidingSynced)
         {
             _logger.LogWarning(
-                "{Count} songs have synced lyrics that Jellyfin can't show because a plain lyrics file next to the song takes priority. Turn on \"Remove plain lyrics that hide synced lyrics\" in the plugin settings, or delete those files yourself (enable debug logging to list them).",
+                "{Count} songs have synced lyrics that Jellyfin can't show because a plain lyrics file next to the song takes priority. Turn on \"Remove plain lyrics that hide synced lyrics\" in the plugin settings, or delete those files yourself (turn on \"Log every song\" to list them).",
                 syncedHiddenCount);
         }
         else if (syncedHiddenCount > 0)
@@ -499,7 +533,11 @@ public class LyricDownloadTask : IScheduledTask
     {
         if (!configuration.RemovePlainLyricsHidingSynced)
         {
-            _logger.LogDebug("Synced lyrics for {Path} are hidden by the plain lyrics file {PlainPath}", audioItem.Path, lyricFilesOnDisk[0]);
+            _logger.Log(
+                configuration.LogEveryTrack ? LogLevel.Information : LogLevel.Debug,
+                "Synced lyrics for {Path} are hidden by the plain lyrics file {PlainPath}",
+                audioItem.Path,
+                lyricFilesOnDisk[0]);
             return false;
         }
 

@@ -317,6 +317,14 @@
                                 <div class="fieldDescription">The next run continues where this one stopped. Default: 2000.</div>
                             </div>
                         </div>
+
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input is="emby-checkbox" type="checkbox" id="logEveryTrack" />
+                                <span>Log every song</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">Writes the result for each checked song to the Jellyfin log.</div>
+                        </div>
                     </div>
 
                     <div class="lyrics-card">
@@ -390,6 +398,7 @@
                     document.querySelector('#enableRunCap').checked = config.EnableRunCap !== false;
                     document.querySelector('#maxTracksPerRun').value = Math.max(config.MaxTracksPerRun || 2000, 100);
                     document.querySelector('#failureStateTtlDays').value = Math.max(config.FailureStateTtlDays || 90, 1);
+                    document.querySelector('#logEveryTrack').checked = config.LogEveryTrack === true;
 
                     var backoffDays = Array.isArray(config.BackoffScheduleDays) && config.BackoffScheduleDays.length > 0
                         ? config.BackoffScheduleDays
@@ -438,6 +447,7 @@
                     config.RemovePlainLyricsHidingSynced = document.querySelector('#removePlainLyricsHidingSynced').checked;
                     config.EnableAdaptiveRetryBackoff = document.querySelector('#enableAdaptiveRetryBackoff').checked;
                     config.EnableRunCap = document.querySelector('#enableRunCap').checked;
+                    config.LogEveryTrack = document.querySelector('#logEveryTrack').checked;
 
                     var maxTracksPerRunValue = parseInt(document.querySelector('#maxTracksPerRun').value || '2000', 10);
                     config.MaxTracksPerRun = Number.isFinite(maxTracksPerRunValue) ? Math.max(maxTracksPerRunValue, 100) : 2000;

@@ -44,6 +44,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public int FailureStateTtlDays { get; set; } = 90;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the lyrics task logs the result for every song it checks at the
+    /// Information level, so it shows up without raising Jellyfin's log level. Off, those lines are Debug only.
+    /// </summary>
+    public bool LogEveryTrack { get; set; }
+
+    /// <summary>
     /// Gets or sets the adaptive backoff schedule in days.
     /// </summary>
     [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "Plugin configuration is persisted and exchanged via simple array values.")]
