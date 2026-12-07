@@ -1,6 +1,6 @@
 name: "Lyrics"
 guid: "F4A1B2C3-D4E5-6F7A-8B9C-0D1E2F3A4B5C"
-version: "1.7.5"
+version: "1.7.6"
 targetAbi: "10.11.0.0"
 framework: "net9.0"
 owner: "Felitendo"
@@ -12,7 +12,10 @@ category: "Metadata"
 artifacts:
   - "Jellyfin.Plugin.Lyrics.dll"
 changelog: |-
-  ## v1.7.5.0
+  ## v1.7.6.0
   ### New
-  - New optional "API key" setting under LRCLIB server. A key from lrclib.net/developers raises the rate limit, so "Requests per minute" can go up to 300. -> #65
-  - The key is only sent to lrclib.net. If LRCLIB rejects it, the plugin logs a warning and keeps going without it.
+  - New "Log every song" setting under Scheduled task. It writes the result for every song the task checks to the Jellyfin log. -> #66
+
+  ### Fixes
+  - "Skip repeated misses" now works. Before, songs without lyrics were searched again on every run. -> #66
+  - After a Jellyfin restart, "Limit work per run" now continues where the last run stopped instead of starting over.
